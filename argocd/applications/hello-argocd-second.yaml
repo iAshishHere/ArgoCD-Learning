@@ -13,5 +13,6 @@ spec:
     server: https://kubernetes.default.svc
     namespace: hello-argocd-second
   syncPolicy:
+    automated: {}
     syncOptions:
       - CreateNamespace=true

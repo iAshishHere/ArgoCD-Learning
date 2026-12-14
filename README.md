@@ -17,14 +17,16 @@ We call them parent and children because syncing `root` creates or updates both 
 ```text
 You apply root.yaml to Kubernetes once (bootstrap)
   -> Argo CD sees the root Application
-  -> You sync root
+  -> Argo CD automatically syncs root
     -> Argo CD reads argocd/applications/ from Git
     -> Argo CD creates two child Applications
-      -> Sync hello-argocd        -> website in hello-argocd namespace
-      -> Sync hello-argocd-second -> website in hello-argocd-second namespace
+      -> Argo CD automatically syncs hello-argocd        -> first website
+      -> Argo CD automatically syncs hello-argocd-second -> second website
 ```
 
-**Sync** means asking Argo CD to make the resources it manages match the desired configuration in Git. **Refresh** checks Git and the cluster for changes; it does not deploy them. All three Applications use **manual sync** in this lab: Argo CD periodically checks for differences, but you click Sync to apply them. With automatic sync, Argo CD can apply detected changes without that click.
+**Sync** means Argo CD applies the desired configuration from Git to the cluster. **Refresh** checks Git and the cluster for changes; it does not itself deploy them. All three Applications use **automatic sync** (`syncPolicy.automated: {}`): Argo CD periodically checks for differences and syncs new Git changes without a click. A manual Refresh can prompt an earlier check; automatic sync still performs the deployment. You may briefly see OutOfSync while this happens.
+
+Automatic pruning is not enabled, so removing a resource from Git does not automatically delete it from the cluster. Self-healing is enabled only for `hello-argocd`: Argo CD will automatically resync its managed resources if someone changes them directly in the cluster and they differ from Git. The root and `hello-argocd-second` do not have self-healing enabled. Auto-sync does not build or load container images. Argo CD normally attempts an automatic sync once per unique commit and parameters, with self-healing allowing another sync for live drift; after a failed sync, investigate the error rather than assuming it will retry indefinitely.
 
 The initial cluster, Argo CD installation, image load, and root Application are set up manually. This starting process is called **bootstrap**: Argo CD cannot manage anything until it is installed and told what to watch. Afterward, the root manages both child Application definitions, and each child manages its own website Deployment and Service. The root does **not** manage itself, kind, the Argo CD installation, or its Helm values. Changes to the Argo CD installation require another manual Helm upgrade.
 
@@ -69,7 +71,7 @@ Helm is a command-line tool, not a service you install in Kubernetes. You use th
         └── service.yaml
 ```
 
-`cluster/` defines the single-node cluster. `kubernetes-addons/` holds Argo CD's bootstrap Helm values and is where future add-on configuration can live. `applications/` holds application source and charts; give each future application its own directory. `argocd/bootstrap/` contains the manually applied root. Put future child Application manifests for either apps or add-ons under `argocd/applications/`; the root recursively discovers them after a root sync. An add-on needs its own Application manifest and source chart or manifests; simply placing files under `kubernetes-addons/` does not deploy them.
+`cluster/` defines the single-node cluster. `kubernetes-addons/` holds Argo CD's bootstrap Helm values and is where future add-on configuration can live. `applications/` holds application source and charts; give each future application its own directory. `argocd/bootstrap/` contains the manually applied root. Put future child Application manifests for either apps or add-ons under `argocd/applications/`; the root recursively discovers and automatically syncs them. An add-on needs its own Application manifest and source chart or manifests; simply placing files under `kubernetes-addons/` does not deploy them.
 
 ## 1. Prerequisites on macOS
 
@@ -193,7 +195,7 @@ Log in with username `admin` and paste the password. Clear the clipboard with `p
 
 First confirm that the URLs and branches in all three manifests match the **pushed** repository and branch from step 2. A public HTTPS repository needs no separate registration. For a private repository, use Argo CD UI **Settings > Repositories > Connect Repo** with appropriate read-only credentials before applying the root; do not put credentials in Git, and note that private repository authentication is outside this basic walkthrough.
 
-If you already completed the original one-website lab, build and load `hello-argocd-second:v1` as shown in step 3. Commit and push the second Application manifest and the entire `applications/hello-argocd-second/` folder. Refresh and sync the existing `root` in the UI to create or update the second child, then sync that child as described below. You do not need to recreate the cluster or reapply `root.yaml` unless its own configuration changed. If you already synced the earlier shared-chart version of the second child, syncing it again applies its new chart and image.
+If you already completed the manual-sync version of this lab, first build and load both `v1` images as shown in step 3. Commit and push the two child manifests, both application folders, and the updated root manifest. Then run the `kubectl apply` command below once to update the existing root Application: the root does not manage its own configuration. Afterward, root automatically applies the child definitions from Git, and each child automatically deploys its own chart. If you previously deployed the shared-chart version of the second child, its updated definition points to the new independent chart and image. No cluster recreation is required.
 
 ### Create the parent Application
 
@@ -206,11 +208,11 @@ The first command reads the **local** `root.yaml` file and sends its contents to
 
 We run this command manually to give the already-installed Argo CD its first Application. It does **not** directly create a website, and it does not upload the file to Git. The root's `source` fields tell Argo CD which `repoURL` and `targetRevision` branch to read and that `path: argocd/applications` is a path **inside that remote repository**, relative to its root. `directory.recurse: true` also includes manifests in subdirectories. Its `destination` is the local Kubernetes API and the `argocd` namespace, where the child Application objects will be created.
 
-### Sync the parent, then both children
+### Watch automatic synchronization
 
-1. In the UI, open **Applications > root**. Once Argo CD has read Git, the root should show **OutOfSync**: Git contains child Application definitions that have not yet been applied to the cluster. If there is a repository error instead, check the URL, branch, access, and troubleshooting section.
-2. Click **Sync**, then **Synchronize** on `root`. Argo CD reads both child YAML files from the pushed Git commit and creates the `hello-argocd` and `hello-argocd-second` Application objects in the `argocd` namespace. This step does **not** sync either child or create the websites.
-3. Return to the Applications list and open **hello-argocd**. Click **Sync > Synchronize**. Go back to the list, open **hello-argocd-second**, and click **Sync > Synchronize** there too. Each sync is independent: syncing one child does not sync the other.
+1. In the UI, open **Applications > root**. Once Argo CD reads Git, it automatically syncs the child Application definitions. It may briefly show **OutOfSync** before it does so. If there is a repository error instead, check the URL, branch, access, and troubleshooting section.
+2. Argo CD reads both child YAML files from the pushed Git commit and creates or updates the `hello-argocd` and `hello-argocd-second` Application objects in the `argocd` namespace. The root manages those objects, not the websites directly.
+3. Return to the Applications list. Both children automatically sync independently, without clicking Sync. Open each one to inspect its status and resources.
 4. For each child, Argo CD renders that child's own chart, creates its target namespace because the child specifies `CreateNamespace=true`, and applies a Deployment and Service. The first Deployment runs `hello-argocd:v1`; the second runs `hello-argocd-second:v1`. Both images were built and loaded separately in step 3.
 
 Both child Application objects live in the `argocd` namespace (`metadata.namespace`). Their website resources live in their respective `destination.namespace` values. Even though both Deployments and Services are named `hello-argocd`, separate namespaces keep them distinct; the Applications do not compete over the same resources.
@@ -243,7 +245,7 @@ Open http://localhost:8081 and http://localhost:8082. Both show **Hello, Argo CD
 ## 6. Exercise: change Git and deploy version 2
 
 1. Edit `applications/hello-argocd/index.html`: change `Version 1` to `Version 2` and change any other text you like.
-2. Build a **new tag** and load it **before** pushing the chart change, so the node already has the image when you sync:
+2. Build a **new tag** and load it **before** pushing the chart change, so the node already has the image when Argo CD automatically syncs:
 
    ```sh
    docker build -t hello-argocd:v2 applications/hello-argocd
@@ -258,19 +260,19 @@ Open http://localhost:8081 and http://localhost:8082. Both show **Hello, Argo CD
    git push origin main
    ```
 
-4. Open **hello-argocd** in the UI. Argo CD polls Git periodically; click **Refresh** to check sooner. It should show **OutOfSync** and the diff should include the new image tag. Click **Sync > Synchronize** and wait for **Synced** and **Healthy**. Reload http://localhost:8081; restart its port-forward if the old pod was replaced and the connection closed. Refresh **hello-argocd-second** too: its separate chart has not changed, so it should remain **Synced** and its page at http://localhost:8082 remains on version 1.
+4. Open **hello-argocd** in the UI. Argo CD polls Git periodically; click **Refresh** to check sooner. It may briefly show **OutOfSync**, then automatically sync the new image tag. Wait for **Synced** and **Healthy**, and reload http://localhost:8081; restart its port-forward if the old pod was replaced and the connection closed. Refresh **hello-argocd-second** too: its separate chart has not changed, so it should remain **Synced** and its page at http://localhost:8082 remains on version 1.
 
    ```sh
    kubectl --context kind-argocd-lab -n hello-argocd rollout status deployment/hello-argocd --timeout=3m
    ```
 
-The new tag changes the first Deployment's pod template when its child is synced, triggering a Kubernetes rollout. A source-only Git change is not enough: Argo CD does not build images, and the chart must reference the new image tag. The root does not need syncing for this change because neither child Application manifest changed; each child independently tracks its own chart path. To update the second app, repeat the exercise using `applications/hello-argocd-second/`, its image name `hello-argocd-second` with a new tag, and the **hello-argocd-second** Application. For a new or edited child Application manifest, refresh and sync **root** first. Auto-sync could deploy detected changes without a click, but still would not build or load the image; this example deliberately uses manual sync for all three Applications.
+The new tag changes the first Deployment's pod template when its child automatically syncs, triggering a Kubernetes rollout. A source-only Git change is not enough: Argo CD does not build images, and the chart must reference the new image tag. The root does not need to change for this update because neither child Application manifest changed; each child independently tracks its own chart path. To update the second app, repeat the exercise using `applications/hello-argocd-second/`, its image name `hello-argocd-second` with a new tag, and the **hello-argocd-second** Application. For a new or edited child Application manifest, root automatically applies the pushed change before the child handles its own chart.
 
 ## Troubleshooting
 
 - **Repository error / comparison error:** Check all three URLs, `main`, public visibility, the pushed commit, and paths. Try `git ls-remote origin main` on your Mac; success there alone does not prove that the repo-server pod has network access or credentials. Inspect the error in the UI and run `kubectl --context kind-argocd-lab -n argocd logs deployment/argocd-repo-server --tail=100`. For private repos, configure read-only credentials in the UI. Fix TLS trust or network access rather than disabling certificate validation.
 - **`ErrImageNeverPull` / `ImagePullBackOff`:** Check `kubectl --context kind-argocd-lab -n hello-argocd describe pods` and compare the requested tag with the image built and loaded using `kind load docker-image ... --name argocd-lab`. Rebuild and load the exact tag if needed. Argo CD's own image pulls also require access to their public registries. If a node was recreated, load the site image again.
-- **OutOfSync or Missing:** Root and child use manual sync. Sync the root for changes to Application definitions, then sync the child for changes to its chart. Confirm your commit was pushed to the tracked branch. A successful root sync does not automatically sync the child.
+- **OutOfSync or Missing:** Automatic sync may take a little time after a push. Confirm your commit was pushed to the tracked branch and the root's live Application has automatic sync enabled. Check sync errors in the affected Application. A successful root sync creates or updates the child Application; the child then independently syncs its own chart. Failed syncs may require fixing the cause and retrying, for example with a manual Sync or a new commit. Deleted Git resources are not automatically pruned in this lab.
 - **Degraded / Progressing:** Inspect `kubectl --context kind-argocd-lab -n hello-argocd get pods` and `kubectl --context kind-argocd-lab -n hello-argocd describe pods`, then `kubectl --context kind-argocd-lab -n hello-argocd logs deployment/hello-argocd`. Check events, readiness probes, image availability, and Docker Desktop resources. For bootstrap problems inspect `kubectl --context kind-argocd-lab -n argocd get pods` and describe the failing pod.
 - **Port forward fails / page does not load:** Keep the corresponding terminal open and check that the Service and a ready Pod exist in the relevant namespace. Stop the forward with Ctrl-C and restart it after a rollout. If a local port is taken, choose an unused port, for example `8090:443` for Argo CD or `8091:80` for a site, then open the corresponding localhost port.
 - **Helm install fails:** Check Docker memory, network access, image pull errors, and `kubectl --context kind-argocd-lab -n argocd get pods,jobs`. If your network uses a TLS-inspecting proxy, configure trusted CA certificates for your tools and cluster rather than bypassing TLS verification.
