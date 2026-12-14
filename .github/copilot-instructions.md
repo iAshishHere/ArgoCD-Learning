@@ -1,0 +1,3 @@
+- This repository is a local kind and Argo CD learning exercise.
+- Keep examples minimal, versioned, and consistent with the README.
+- Never commit credentials or secrets.

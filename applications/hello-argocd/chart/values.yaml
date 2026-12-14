@@ -1,0 +1,4 @@
+image:
+  repository: hello-argocd
+  tag: v1
+  pullPolicy: Never
